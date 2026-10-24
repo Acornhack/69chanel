@@ -116,6 +116,7 @@
     .preview-box.show { display: block; }
     .preview-box img { max-height: 160px; border-radius: 4px; }
     .preview-info { font-size: 11px; color: #64748b; margin-top: 4px; }
+    .preview-media video, .preview-media audio { max-width: 100%; border-radius: 4px; }
     .badge-toggle-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #374151; margin-left: 6px; background: #f3f4f6; padding: 3px 8px; border-radius: 4px; border: 1px solid #e5e7eb; cursor: pointer; user-select: none; }
     .badge-toggle-wrap input { cursor: pointer; }
 
@@ -551,8 +552,8 @@
           <input type="text" id="threadTitle" placeholder="スレッドのタイトルを入力（必須）" maxlength="100" class="w-full border p-2 rounded text-sm" required>
           <textarea id="firstPostContent" rows="3" placeholder="最初の書き込み内容（任意）" maxlength="2000" class="w-full border p-2 rounded text-sm"></textarea>
           <div>
-            <label class="block text-xs text-gray-600 mb-1">画像を添付（任意）:</label>
-            <input type="file" id="threadFileInput" accept="image/*" class="text-xs text-gray-600 w-full">
+            <label class="block text-xs text-gray-600 mb-1">ファイルを添付（任意・画像/GIF/音声/動画）:</label>
+            <input type="file" id="threadFileInput" accept="image/*,video/*,audio/*" class="text-xs text-gray-600 w-full">
             <div class="preview-box" id="threadPreviewBox">
               <img id="threadPreviewImg" alt="プレビュー">
               <div class="preview-info" id="threadPreviewInfo"></div>
@@ -595,8 +596,8 @@
           <textarea id="postContent" rows="4" placeholder="コメントを入力してください。URLは自動でリンク化されます。" maxlength="2000" class="w-full border p-2 rounded text-sm"></textarea>
           <div class="flex items-center justify-between flex-wrap gap-3">
             <div class="flex-1 min-w-[200px]">
-              <label class="block text-xs text-gray-600 mb-1">画像を添付（任意）:</label>
-              <input type="file" id="fileInput" accept="image/*" class="text-xs text-gray-600 w-full">
+              <label class="block text-xs text-gray-600 mb-1">ファイルを添付（任意・画像/GIF/音声/動画）:</label>
+              <input type="file" id="fileInput" accept="image/*,video/*,audio/*" class="text-xs text-gray-600 w-full">
               <div class="preview-box" id="postPreviewBox">
                 <img id="postPreviewImg" alt="プレビュー">
                 <div class="preview-info" id="postPreviewInfo"></div>
@@ -633,8 +634,8 @@
             <textarea id="boardContent" rows="4" maxlength="3000" class="w-full border p-2 rounded text-sm"></textarea>
           </div>
           <div>
-            <label class="block text-xs text-gray-600 mb-1">画像を添付（任意）:</label>
-            <input type="file" id="boardFileInput" accept="image/*" class="text-xs text-gray-600 w-full">
+            <label class="block text-xs text-gray-600 mb-1">ファイルを添付（任意・画像/GIF/音声/動画）:</label>
+            <input type="file" id="boardFileInput" accept="image/*,video/*,audio/*" class="text-xs text-gray-600 w-full">
             <div class="preview-box" id="boardPreviewBox">
               <img id="boardPreviewImg" alt="プレビュー">
               <div class="preview-info" id="boardPreviewInfo"></div>
@@ -657,6 +658,9 @@
       query, orderByChild, get, update
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
     import {
+      getStorage, ref as storageRef, uploadBytes, getDownloadURL, deleteObject
+    } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
+    import {
       getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
       setPersistence, browserLocalPersistence
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
@@ -675,6 +679,7 @@
     const app = initializeApp(firebaseConfig);
     const analytics = getAnalytics(app);
     const db = getDatabase(app);
+    const storage = getStorage(app);
     const auth = getAuth(app);
     const provider = new GoogleAuthProvider();
 
@@ -691,6 +696,14 @@
     ];
 
     const DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/1550795111246336062/c-mghw5IuTGYVVsw-xJ5ahbIs-VhZV5d7TOsbq7HWeI6nP2Rr0U__8DHZueFyDt0CZvj";
+
+    // ==== 添付ファイル関連の上限 ====
+    const IMAGE_MAX_WIDTH = 1280;
+    const IMAGE_QUALITY = 0.75;
+    const IMAGE_MAX_BASE64_SIZE = 500 * 1024;   // 500KB
+    const GIF_MAX_BASE64_SIZE   = 800 * 1024;   // 800KB
+    const MEDIA_MAX_BYTES = 20 * 1024 * 1024;   // 20MB（音声・動画）
+    const ALLOWED_MEDIA_ACCEPT = "image/*,video/*,audio/*";
 
     async function sendDiscordApprovalNotification(email, displayName, uid, fingerprint) {
       if (!DISCORD_WEBHOOK_URL) return;
@@ -775,10 +788,6 @@
         console.warn("Discord手動警報通知送信失敗:", err.message);
       }
     }
-
-    const IMAGE_MAX_WIDTH = 1280;
-    const IMAGE_QUALITY = 0.75;
-    const IMAGE_MAX_BASE64_SIZE = 200 * 1024;
 
     let currentUser = null;
     let userRole = null;
@@ -1397,6 +1406,7 @@
               return;
             }
             resolve({
+              kind: 'image',
               dataUrl: dataUrl,
               name: file.name,
               type: 'image/jpeg',
@@ -1411,18 +1421,121 @@
       });
     }
 
-    function buildFileHtml(file) {
-      if (!file || !file.dataUrl) return '';
-      const name = file.name || '添付画像';
-      const dataUrl = file.dataUrl;
-      return `
-        <div class="post-file">
-          <a href="${dataUrl}" target="_blank" rel="noopener noreferrer">
-            <img src="${dataUrl}" alt="${escapeHtml(name)}" loading="lazy">
-          </a>
-          <a href="${dataUrl}" download="${escapeHtml(name)}">📎 ${escapeHtml(name)}（${formatSize(file.size)}）</a>
-        </div>`;
+    // ==== 追加: 種別判定・GIF・音声動画アップロード ====
+    function getFileKind(file) {
+      if (!file) return null;
+      const t = (file.type || "").toLowerCase();
+      const n = (file.name || "").toLowerCase();
+      if (t === "image/gif" || n.endsWith(".gif")) return "gif";
+      if (t.startsWith("image/")) return "image";
+      if (t.startsWith("video/")) return "video";
+      if (t.startsWith("audio/")) return "audio";
+      return null;
     }
+
+    function fileToBase64Raw(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("ファイルの読み込みに失敗しました"));
+        reader.onload = (e) => {
+          const dataUrl = e.target.result;
+          resolve({
+            dataUrl,
+            name: file.name,
+            type: file.type || "image/gif",
+            size: dataUrl.length
+          });
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function uploadMediaToStorage(file) {
+      if (!currentUser) throw new Error("ログインが必要です");
+      if (file.size > MEDIA_MAX_BYTES) {
+        throw new Error(`ファイルが大きすぎます（上限 ${MEDIA_MAX_BYTES / 1024 / 1024}MB）`);
+      }
+      const kind = getFileKind(file);
+      const safeName = (file.name || "file").replace(/[^\w.\-]/g, "_");
+      const path = `media/${currentUser.uid}/${Date.now()}_${safeName}`;
+      const sRef = storageRef(storage, path);
+      await uploadBytes(sRef, file, { contentType: file.type || "application/octet-stream" });
+      const url = await getDownloadURL(sRef);
+      return {
+        kind,
+        url,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        storagePath: path
+      };
+    }
+
+    async function processAttachment(file) {
+      if (!file) return null;
+      const kind = getFileKind(file);
+      if (!kind) throw new Error("対応していないファイル形式です（画像・GIF・音声・動画のみ）");
+
+      if (kind === "gif") {
+        const r = await fileToBase64Raw(file);
+        if (r.size > GIF_MAX_BASE64_SIZE) {
+          throw new Error("GIFが大きすぎます（上限 800KB 程度）。短くするか軽いGIFを選んでください。");
+        }
+        return { kind: "gif", dataUrl: r.dataUrl, name: r.name, type: r.type, size: r.size };
+      }
+      if (kind === "image") {
+        const r = await fileToBase64Image(file);
+        return { kind: "image", dataUrl: r.dataUrl, name: r.name, type: r.type,
+                 width: r.width, height: r.height, size: r.size };
+      }
+      return await uploadMediaToStorage(file);
+    }
+
+    async function deleteStorageFileIfAny(file) {
+      if (!file || !file.storagePath) return;
+      try {
+        await deleteObject(storageRef(storage, file.storagePath));
+      } catch (e) {
+        console.warn("Storage削除スキップ:", e.message);
+      }
+    }
+
+    function buildFileHtml(file) {
+      if (!file) return "";
+      const kind = file.kind || (file.dataUrl ? "image" : (file.url ? "video" : null));
+      const name = escapeHtml(file.name || "添付ファイル");
+
+      if (kind === "image" || kind === "gif" || (file.dataUrl && !file.url)) {
+        if (!file.dataUrl) return "";
+        return `
+          <div class="post-file">
+            <a href="${file.dataUrl}" target="_blank" rel="noopener noreferrer">
+              <img src="${file.dataUrl}" alt="${name}" loading="lazy">
+            </a>
+            <a href="${file.dataUrl}" download="${name}">📎 ${name}（${formatSize(file.size)}）</a>
+          </div>`;
+      }
+
+      if (kind === "video" && file.url) {
+        return `
+          <div class="post-file">
+            <video controls preload="metadata" playsinline
+                   src="${file.url}" style="max-width:100%;max-height:360px;border-radius:6px;border:1px solid #e5e7eb;display:block;margin-bottom:4px;"></video>
+            <a href="${file.url}" target="_blank" rel="noopener noreferrer" download="${name}">🎬 ${name}（${formatSize(file.size)}）</a>
+          </div>`;
+      }
+
+      if (kind === "audio" && file.url) {
+        return `
+          <div class="post-file">
+            <audio controls preload="metadata" src="${file.url}" style="width:100%;margin-bottom:4px;"></audio>
+            <a href="${file.url}" target="_blank" rel="noopener noreferrer" download="${name}">🎧 ${name}（${formatSize(file.size)}）</a>
+          </div>`;
+      }
+
+      return "";
+    }
+
     function formatSize(bytes) {
       if (!bytes) return '';
       if (bytes < 1024) return bytes + ' B';
@@ -1435,22 +1548,57 @@
       const box = document.getElementById(boxId);
       const img = document.getElementById(imgId);
       const info = document.getElementById(infoId);
-      if (!file) {
-        box.classList.remove('show');
-        img.src = '';
-        info.textContent = '';
+      let mediaSlot = box.querySelector(".preview-media");
+      if (!mediaSlot) {
+        mediaSlot = document.createElement("div");
+        mediaSlot.className = "preview-media";
+        box.insertBefore(mediaSlot, img);
+      }
+      mediaSlot.innerHTML = "";
+      img.style.display = "none";
+      img.src = "";
+      info.textContent = "";
+
+      if (!file) { box.classList.remove("show"); return null; }
+
+      const kind = getFileKind(file);
+      if (!kind) {
+        alert("対応していないファイル形式です");
+        fileInput.value = "";
+        box.classList.remove("show");
         return null;
       }
+
       try {
-        const result = await fileToBase64Image(file);
-        img.src = result.dataUrl;
-        info.textContent = `${file.name}（${result.width}×${result.height}, ${formatSize(result.size)}）`;
-        box.classList.add('show');
-        return result;
+        if (kind === "video") {
+          const url = URL.createObjectURL(file);
+          const v = document.createElement("video");
+          v.src = url; v.controls = true; v.style.maxHeight = "200px";
+          v.style.maxWidth = "100%"; v.style.borderRadius = "4px";
+          mediaSlot.appendChild(v);
+          info.textContent = `${file.name}（動画, ${formatSize(file.size)}）`;
+        } else if (kind === "audio") {
+          const url = URL.createObjectURL(file);
+          const a = document.createElement("audio");
+          a.src = url; a.controls = true; a.style.width = "100%";
+          mediaSlot.appendChild(a);
+          info.textContent = `${file.name}（音声, ${formatSize(file.size)}）`;
+        } else if (kind === "gif") {
+          const r = await fileToBase64Raw(file);
+          img.src = r.dataUrl; img.style.display = "block";
+          info.textContent = `${file.name}（GIF, ${formatSize(r.size)}）`;
+        } else {
+          const r = await fileToBase64Image(file);
+          img.src = r.dataUrl; img.style.display = "block";
+          info.textContent = `${file.name}（${r.width}×${r.height}, ${formatSize(r.size)}）`;
+        }
+        box.classList.add("show");
+        return true;
       } catch (err) {
         alert(err.message);
-        fileInput.value = '';
-        box.classList.remove('show');
+        fileInput.value = "";
+        box.classList.remove("show");
+        mediaSlot.innerHTML = "";
         return null;
       }
     }
@@ -1772,6 +1920,7 @@
             if (!canManageBoard()) { alert('掲示板管理権限がありません。'); return; }
             if (!confirm('この投稿を削除しますか？')) return;
             try {
+              await deleteStorageFileIfAny(item.file);
               await remove(ref(db, `board/${key}`));
               showBanner('掲示板投稿を削除しました', false);
             } catch (err) {
@@ -1808,10 +1957,10 @@
       const btn = document.getElementById('boardSubmitBtn');
       if (!title) { alert('タイトルを入力してください。'); return; }
       btn.disabled = true;
-      btn.textContent = file ? '画像処理中...' : '投稿中...';
+      btn.textContent = file ? '処理中...' : '投稿中...';
       try {
         let fileData = null;
-        if (file) fileData = await fileToBase64Image(file);
+        if (file) fileData = await processAttachment(file);
         const boardRef = ref(db, 'board');
         const newRef = push(boardRef);
         await set(newRef, {
@@ -2360,7 +2509,7 @@
       const btn = document.getElementById('createThreadBtn');
       if (!title) { alert('スレッドタイトルを入力してください。'); return; }
       btn.disabled = true;
-      btn.innerText = file ? '画像処理中...' : '作成中...';
+      btn.innerText = file ? '処理中...' : '作成中...';
       const tempKey = 'temp_' + Date.now();
       const tempItem = document.createElement('div');
       tempItem.id = 'optimistic_thread_' + tempKey;
@@ -2373,7 +2522,7 @@
       threadsContainer.prepend(tempItem);
       try {
         let fileData = null;
-        if (file) fileData = await fileToBase64Image(file);
+        if (file) fileData = await processAttachment(file);
         document.getElementById('createThreadForm').reset();
         document.getElementById('threadPreviewBox').classList.remove('show');
         const threadsRef = ref(db, 'threads');
@@ -2682,7 +2831,7 @@
       if (rbtn) rbtn.addEventListener('click', () => onReplyClick(post.key));
       if (canDelete() || canDo('canDeletePost')) {
         const dbtn = postDiv.querySelector('.delete-btn');
-        if (dbtn) dbtn.addEventListener('click', () => deletePost(currentThreadKey, post.key, postNumberMap.get(post.key)));
+        if (dbtn) dbtn.addEventListener('click', () => deletePost(currentThreadKey, post.key, postNumberMap.get(post.key), post));
       }
       const bbtn = postDiv.querySelector('.badge-manage-btn');
       if (bbtn) {
@@ -3759,8 +3908,8 @@
         <div class="reply-target-label">>>${parentNum} への返信</div>
         <textarea class="reply-textarea" placeholder="返信を入力（最大2000文字）" maxlength="2000"></textarea>
         <div class="mt-2">
-          <label class="block text-xs text-gray-600 mb-1">画像を添付（任意）:</label>
-          <input type="file" class="reply-file text-xs text-gray-600 w-full" accept="image/*">
+          <label class="block text-xs text-gray-600 mb-1">ファイルを添付（任意・画像/GIF/音声/動画）:</label>
+          <input type="file" class="reply-file text-xs text-gray-600 w-full" accept="image/*,video/*,audio/*">
           <div class="preview-box reply-preview">
             <img class="reply-preview-img" alt="プレビュー">
             <div class="preview-info reply-preview-info"></div>
@@ -3782,11 +3931,36 @@
 
       fileInp.addEventListener('change', async () => {
         const f = fileInp.files[0];
-        if (!f) { previewBox.classList.remove('show'); return; }
+        previewBox.classList.remove('show');
+        previewImg.src = '';
+        previewImg.style.display = 'none';
+        previewInfo.textContent = '';
+        let slot = previewBox.querySelector('.preview-media');
+        if (!slot) {
+          slot = document.createElement('div');
+          slot.className = 'preview-media';
+          previewBox.insertBefore(slot, previewImg);
+        }
+        slot.innerHTML = '';
+        if (!f) return;
+        const kind = getFileKind(f);
+        if (!kind) { alert('対応していないファイル形式です'); fileInp.value = ''; return; }
         try {
-          const result = await fileToBase64Image(f);
-          previewImg.src = result.dataUrl;
-          previewInfo.textContent = `${f.name}（${result.width}×${result.height}, ${formatSize(result.size)}）`;
+          if (kind === 'video' || kind === 'audio') {
+            const el = document.createElement(kind);
+            el.src = URL.createObjectURL(f);
+            el.controls = true;
+            el.style.maxWidth = '100%';
+            el.style.maxHeight = '160px';
+            slot.appendChild(el);
+          } else if (kind === 'gif') {
+            const r = await fileToBase64Raw(f);
+            previewImg.src = r.dataUrl; previewImg.style.display = 'block';
+          } else {
+            const r = await fileToBase64Image(f);
+            previewImg.src = r.dataUrl; previewImg.style.display = 'block';
+          }
+          previewInfo.textContent = `${f.name}（${formatSize(f.size)}）`;
           previewBox.classList.add('show');
         } catch (err) {
           alert(err.message);
@@ -3803,9 +3977,9 @@
       sendBtn.addEventListener('click', async () => {
         const content = ta.value.trim();
         const file = fileInp.files[0];
-        if (!content && !file) { alert('返信内容または画像を指定してください。'); return; }
+        if (!content && !file) { alert('返信内容またはファイルを指定してください。'); return; }
         sendBtn.disabled = true;
-        sendBtn.textContent = file ? '画像処理中...' : '送信中...';
+        sendBtn.textContent = file ? '処理中...' : '送信中...';
         try {
           await submitReply(parentId, content, file);
           activeReplyParentId = null;
@@ -3833,7 +4007,7 @@
       if (!currentThreadKey) throw new Error('スレッドが選択されていません');
       if (checkSelfBan()) throw new Error('BANされています');
       let fileData = null;
-      if (file) fileData = await fileToBase64Image(file);
+      if (file) fileData = await processAttachment(file);
       const postsRef = ref(db, `threads/${currentThreadKey}/posts`);
       const newPostRef = push(postsRef);
       await set(newPostRef, {
@@ -3859,10 +4033,10 @@
       const fileInput = document.getElementById('fileInput');
       const file = fileInput.files[0];
       const submitBtn = document.getElementById('submitBtn');
-      if (!content && !file) { alert('コメントまたは画像を指定してください。'); return; }
+      if (!content && !file) { alert('コメントまたはファイルを指定してください。'); return; }
       const originalText = submitBtn.innerText;
       submitBtn.disabled = true;
-      submitBtn.innerText = file ? '画像処理中...' : '送信中...';
+      submitBtn.innerText = file ? '処理中...' : '送信中...';
       const tempId = 'optimistic_post_' + Date.now();
       const tempPost = document.createElement('div');
       tempPost.id = tempId;
@@ -3903,7 +4077,7 @@
       tempPost.scrollIntoView({ behavior: 'smooth', block: 'end' });
       try {
         let fileData = null;
-        if (file) fileData = await fileToBase64Image(file);
+        if (file) fileData = await processAttachment(file);
         document.getElementById('postForm').reset();
         document.getElementById('postPreviewBox').classList.remove('show');
         const postsRef = ref(db, `threads/${currentThreadKey}/posts`);
@@ -3934,7 +4108,7 @@
       }
     });
 
-    window.deletePost = async function(threadKey, postKey, index) {
+    window.deletePost = async function(threadKey, postKey, index, postObj) {
       if (!canDelete() && !canDo('canDeletePost')) { alert('削除権限がありません。'); return; }
       const hasChildren = allPostsCache.some(p => p.parentId === postKey);
       const msg = hasChildren
@@ -3945,6 +4119,10 @@
         const toDelete = collectDescendants(postKey);
         toDelete.push(postKey);
         for (const key of toDelete) {
+          const target = allPostsCache.find(p => p.key === key);
+          if (target && target.file) {
+            await deleteStorageFileIfAny(target.file);
+          }
           await remove(ref(db, `threads/${threadKey}/posts/${key}`));
         }
         showBanner('レスを削除しました', false);
@@ -3976,6 +4154,12 @@
       if (!confirm('このスレッドをすべてのレスごと削除しますか？\nこの操作は取り消せません。')) return;
       const key = currentThreadKey;
       try {
+        const thread = allThreadsCache.find(t => t.key === key);
+        if (thread && thread.posts) {
+          for (const p of Object.values(thread.posts)) {
+            if (p && p.file) await deleteStorageFileIfAny(p.file);
+          }
+        }
         await remove(ref(db, `threads/${key}`));
         showBanner('スレッドを削除しました', false);
         showThreadList();

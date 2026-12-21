@@ -992,6 +992,10 @@
 
     async function askDonguriAndReply(threadKey, userPostId, rawContent, parentPostIdForContext = null) {
       if (!threadKey || !userPostId || !/[@＠]どんぐり/.test(rawContent || '')) return;
+      if (!currentUser || checkSelfBan()) {
+        showBanner('🌰 どんぐりを利用するにはログインが必要です', true);
+        return;
+      }
       const cleanedQuery = rawContent.replace(/[@＠]どんぐり/g, '').trim() || 'こんにちは';
       showBanner('🌰 どんぐりが返信を考えています...', false);
       try {
@@ -1006,7 +1010,7 @@
             inputs: ctx.contextText ? { target_context: ctx.contextText } : {},
             query: queryToSend,
             response_mode: 'blocking',
-            user: currentUser?.uid || '69ch_user'
+            user: currentUser.uid || '69ch_user'
           })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);

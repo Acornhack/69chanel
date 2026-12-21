@@ -311,7 +311,7 @@
   <div id="alarmModal" class="modal-backdrop hidden">
     <div class="modal-content" style="max-width: 520px; border-top: 6px solid #b91c1c;">
       <h3 class="text-lg font-bold text-red-800 mb-1">🚨 手動警報を発令</h3>
-      <input type="text" id="alarmReasonInput" maxlength="80" class="w-full border p-2 rounded text-sm mb-3">
+      <input type="text" id="alarmReasonInput" maxlength="80" placeholder="警報の理由（例: 緊急対応）" class="w-full border p-2 rounded text-sm mb-3">
       <div class="flex justify-end gap-2 flex-wrap">
         <button id="alarmCancelBtn" class="reply-cancel-btn">キャンセル</button>
         <button id="alarmFireBtn" class="bg-red-700 hover:bg-red-800 text-white text-xs py-2 px-5 rounded font-bold">🚨 警報を発令する</button>
@@ -512,7 +512,7 @@
     import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js";
     import {
       getDatabase, ref, push, set, remove, onValue,
-      query, orderByChild, get, update
+      get, update
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
     import {
       getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
@@ -617,6 +617,52 @@
     function canManageBoard() { return (userRole === 'admin' || userRole === 'owner') || Boolean(currentUser?.uid && hasBadgeFeature(currentUser.uid, 'canManageBoard')); }
     function canLockdown() { return userRole === 'admin' || userRole === 'owner'; }
     function canAlarm() { return userRole === 'admin' || userRole === 'owner'; }
+
+    // 修正: 自分のバッジ・メール表示状態のUI反映関数
+    function updateEmailVisibilityUI() {
+      const ue = document.getElementById('userEmail');
+      if (ue && currentUser) {
+        if (userRole && myEmailVisible) {
+          ue.classList.remove('hidden');
+          ue.textContent = currentUser.email;
+        } else {
+          ue.classList.add('hidden');
+        }
+      }
+      if (currentThreadKey) {
+        const cta = document.getElementById('currentThreadAuthor');
+        if (cta) {
+          cta.textContent = (canViewEmail() && currentThreadAuthorEmail) ? '作成者: ' + currentThreadAuthorEmail : '';
+        }
+        renderPostsFromCache();
+      }
+    }
+
+    function updateBadgeVisibilityUI() {
+      const rbc = document.getElementById('roleBadgeContainer');
+      if (rbc) {
+        if (!myBadgePublic) {
+          rbc.innerHTML = '';
+        } else {
+          rbc.innerHTML = userRole === 'admin' ? '<span class="admin-badge">管理者</span>'
+            : userRole === 'owner' ? '<span class="owner-badge">࿉</span>'
+            : userRole === 'vip' ? '<span class="vip-badge">VIP</span>' : '';
+        }
+      }
+      if (currentThreadKey) renderPostsFromCache();
+    }
+
+    // 修正: チェックボックスのイベントリスナーを追加
+    document.getElementById('badgeToggle').addEventListener('change', (e) => {
+      myBadgePublic = e.target.checked;
+      updateBadgeVisibilityUI();
+      showBanner(myBadgePublic ? 'バッジを他の人に見せるようにしました' : 'バッジを非表示にしました', false);
+    });
+    document.getElementById('emailToggle').addEventListener('change', (e) => {
+      myEmailVisible = e.target.checked;
+      updateEmailVisibilityUI();
+      showBanner(myEmailVisible ? 'メールアドレスを表示するようにしました' : 'メールアドレスを非表示にしました', false);
+    });
 
     function emailToKey(email) {
       if (!email) return '';
@@ -723,7 +769,13 @@
       forceExit('緊急ロックダウン中', '現在このサイトは緊急ロックダウン中です。', false);
       if (lockdownEnforcerInterval) clearInterval(lockdownEnforcerInterval);
       lockdownEnforcerInterval = setInterval(() => {
-        if (siteStatusCache?.lockdown !== true) { clearInterval(lockdownEnforcerInterval); lockdownEnforcerInterval = null; return; }
+        if (siteStatusCache?.lockdown !== true) {
+          clearInterval(lockdownEnforcerInterval);
+          lockdownEnforcerInterval = null;
+          document.getElementById('banOverlay').classList.remove('show');
+          document.body.style.background = '';
+          return;
+        }
         document.getElementById('banOverlay').classList.add('show');
       }, 500);
     }
@@ -750,6 +802,38 @@
     }
     function hideUnpublishedOverlay() { document.getElementById('unpublishedOverlay').classList.remove('show'); }
     document.getElementById('unpGoBtn').addEventListener('click', () => { if (document.getElementById('unpGoBtn').dataset.url) window.location.href = document.getElementById('unpGoBtn').dataset.url; });
+
+    // 修正: 手動警報・緊急ロックダウン・公開設定のボタン見た目とラベルを状態に同期
+    function updateSiteStatusButtons() {
+      const alarmBtn = document.getElementById('alarmBtn');
+      if (alarmBtn) {
+        const isAlarm = siteStatusCache.alarm === true;
+        alarmBtn.classList.toggle('active', isAlarm);
+        alarmBtn.textContent = isAlarm ? '🚨 警報を解除' : '🚨 手動警報';
+      }
+      const lockdownBtn = document.getElementById('lockdownBtn');
+      if (lockdownBtn) {
+        const isLock = siteStatusCache.lockdown === true;
+        lockdownBtn.classList.toggle('active', isLock);
+        lockdownBtn.textContent = isLock ? '🔓 ロックダウン解除' : '🚨 緊急ロックダウン';
+      }
+      const publishBtn = document.getElementById('publishBtn');
+      const publishToggleBtn = document.getElementById('publishToggleBtn');
+      const publishStatusLabel = document.getElementById('publishStatusLabel');
+      const isPub = siteStatusCache.published !== false;
+      if (publishBtn) {
+        publishBtn.classList.toggle('unpublished', !isPub);
+        publishBtn.textContent = isPub ? '🌐 公開設定' : '🔒 非公開中';
+      }
+      if (publishToggleBtn) {
+        publishToggleBtn.classList.toggle('unpublished', !isPub);
+        publishToggleBtn.textContent = isPub ? '非公開にする' : '公開する';
+      }
+      if (publishStatusLabel) {
+        publishStatusLabel.textContent = isPub ? '公開中' : '非公開（メンテナンス中）';
+        publishStatusLabel.className = isPub ? 'text-sm font-bold text-green-700' : 'text-sm font-bold text-red-700';
+      }
+    }
 
     function checkSelfBan() {
       if (!currentUser || isCurrentUserProtected()) return false;
@@ -806,7 +890,7 @@
       } catch (err) { showBanner(err.message, true); fileInput.value = ''; box.classList.remove('show'); }
     }
 
-    // ===== AI「どんぐり」（オンデマンド読み込み＋エラー完全防止） =====
+    // ===== AI「どんぐり」 =====
     function detectDonguriLoadTargets(rawContent, parentPostId) {
       const normalized = String(rawContent || '').normalize('NFKC');
       const postNumbers = new Set();
@@ -830,8 +914,6 @@
       if (!targets.postNumbers.length && !targets.asksThread && !targets.asksImage && !targets.asksReferencedPost) {
         return { contextText: '' };
       }
-
-      // まずメモリ上のキャッシュ（allThreadsCache / allPostsCache）から安全に組み立てる
       const cachedThread = allThreadsCache.find(t => t.key === threadKey) || null;
       let title = cachedThread?.title || document.getElementById('currentThreadTitle')?.innerText || '（無題）';
       const postsMap = new Map();
@@ -846,8 +928,6 @@
           if (p?.key && p.key !== excludePostId) postsMap.set(p.key, { ...p });
         });
       }
-
-      // 必要な場合のみ Firebase から取得（失敗しても例外を投げずキャッシュで続行）
       try {
         const snap = await get(ref(db, `threads/${threadKey}`));
         if (snap.exists()) {
@@ -859,9 +939,7 @@
             });
           }
         }
-      } catch (e) {
-        console.warn('どんぐり用スレッド再取得スキップ（キャッシュ使用）:', e?.message || e);
-      }
+      } catch (e) {}
 
       const postsList = Array.from(postsMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       const numToPost = new Map(), keyToNum = new Map();
@@ -914,7 +992,6 @@
         const answer = (data?.answer || '（返答を取得できませんでした）').trim();
         const now = Date.now();
         const aiPostRef = push(ref(db, `threads/${threadKey}/posts`));
-        // 必ずユーザーの投稿(userPostId)を parentId にしてツリー配下に配置（スレッド先頭に飛ばない）
         await set(aiPostRef, {
           author: 'どんぐり',
           content: answer,
@@ -966,6 +1043,7 @@
       };
       Object.entries(flags).forEach(([id, ok]) => document.getElementById(id).classList.toggle('hidden', !ok));
       document.getElementById('adminControls').classList.toggle('hidden', !Object.values(flags).some(Boolean));
+      updateSiteStatusButtons();
     }
 
     onAuthStateChanged(auth, async (user) => {
@@ -990,6 +1068,7 @@
       siteStatusUnsubscribe = onValue(ref(db, 'siteStatus'), (s) => {
         const v = s.val() || {};
         siteStatusCache = { published: v.published !== false, messageUrl: v.messageUrl || '', lockdown: v.lockdown === true, alarm: v.alarm === true, alarmReason: v.alarmReason || '', alarmBy: v.alarmBy || '' };
+        updateSiteStatusButtons();
         if (checkAndApplyLockdown()) return;
         checkAndApplyAlarm();
         if (!isCurrentUserProtected()) { if (siteStatusCache.published === false) showUnpublishedOverlay(); else hideUnpublishedOverlay(); }
@@ -1015,8 +1094,8 @@
         executePending(); return;
       }
 
-      document.getElementById('roleBadgeContainer').innerHTML = userRole === 'admin' ? '<span class="admin-badge">管理者</span>' : userRole === 'owner' ? '<span class="owner-badge">࿉</span>' : userRole === 'vip' ? '<span class="vip-badge">VIP</span>' : '';
-      if (userRole) { const ue = document.getElementById('userEmail'); ue.classList.remove('hidden'); ue.textContent = user.email; }
+      updateBadgeVisibilityUI();
+      updateEmailVisibilityUI();
       if (userRole === 'admin' || userRole === 'owner' || userRole === 'vip') {
         document.getElementById('badgeToggleWrap').classList.remove('hidden');
         if (userRole === 'admin' || userRole === 'owner') document.getElementById('emailToggleWrap').classList.remove('hidden');
@@ -1066,7 +1145,6 @@
 
     function initThreadsListener() {
       if (threadsUnsubscribe) threadsUnsubscribe();
-      // orderByChild('createdAt') でインデックス未設定・欠損データがあると snapshot が空/エラーになるのを防ぐため ref(db, 'threads') を直接監視し、クライアント側でソートする
       threadsUnsubscribe = onValue(ref(db, 'threads'), (snapshot) => {
         setConnection(true);
         const threads = [];
@@ -1114,7 +1192,8 @@
         });
 
         if (currentUser) saveAiUnreadPosts(currentUser.email, aiUnreadPostsCache);
-        threads.sort((a, b) => (b.lastActivityAt || b.createdAt || 0) - (a.lastActivityAt || a.createdAt || 0));
+        // 修正: 新しいメッセージが来てもスレッドの順番が変わらないよう createdAt で固定ソート
+        threads.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         allThreadsCache = threads;
         renderThreadsList();
       }, (err) => {
@@ -1429,19 +1508,67 @@
       } finally { restoreBtn.disabled = false; }
     });
 
-    // 管理モーダル群
-    window.openPublishModal = function() { if (canPublish()) { document.getElementById('publishUrlInput').value = siteStatusCache.messageUrl || ''; document.getElementById('publishModal').classList.remove('hidden'); } };
+    // 管理モーダル群（修正: エラーハンドリング・フィードバック・UI同期を追加）
+    window.openPublishModal = function() {
+      if (!canPublish()) return;
+      document.getElementById('publishUrlInput').value = siteStatusCache.messageUrl || '';
+      updateSiteStatusButtons();
+      document.getElementById('publishModal').classList.remove('hidden');
+    };
     document.getElementById('publishCancelBtn').addEventListener('click', () => document.getElementById('publishModal').classList.add('hidden'));
-    document.getElementById('publishSaveUrlBtn').addEventListener('click', async () => { await update(ref(db, 'siteStatus'), { messageUrl: document.getElementById('publishUrlInput').value.trim() }); showBanner('URLを保存しました', false); });
-    document.getElementById('publishToggleBtn').addEventListener('click', async () => { await update(ref(db, 'siteStatus'), { published: !(siteStatusCache.published !== false) }); document.getElementById('publishModal').classList.add('hidden'); });
+    document.getElementById('publishSaveUrlBtn').addEventListener('click', async () => {
+      try {
+        await update(ref(db, 'siteStatus'), { messageUrl: document.getElementById('publishUrlInput').value.trim() });
+        showBanner('URLを保存しました', false);
+      } catch (err) {
+        showBanner('URL保存失敗: ' + (err.message || err.code), true);
+      }
+    });
+    document.getElementById('publishToggleBtn').addEventListener('click', async () => {
+      try {
+        const nextPublished = !(siteStatusCache.published !== false);
+        await update(ref(db, 'siteStatus'), { published: nextPublished });
+        showBanner(nextPublished ? 'サイトを公開しました' : 'サイトを非公開（メンテナンス中）にしました', false);
+        document.getElementById('publishModal').classList.add('hidden');
+      } catch (err) {
+        showBanner('公開設定の変更失敗: ' + (err.message || err.code), true);
+      }
+    });
 
-    window.openAlarmModal = function() { if (canAlarm()) { if (siteStatusCache.alarm) { update(ref(db, 'siteStatus'), { alarm: false }); return; } document.getElementById('alarmModal').classList.remove('hidden'); } };
+    window.openAlarmModal = async function() {
+      if (!canAlarm()) return;
+      if (siteStatusCache.alarm === true) {
+        try {
+          await update(ref(db, 'siteStatus'), { alarm: false });
+          showBanner('警報を解除しました', false);
+        } catch (err) {
+          showBanner('警報解除失敗: ' + (err.message || err.code), true);
+        }
+        return;
+      }
+      document.getElementById('alarmReasonInput').value = '';
+      document.getElementById('alarmModal').classList.remove('hidden');
+    };
     document.getElementById('alarmCancelBtn').addEventListener('click', () => document.getElementById('alarmModal').classList.add('hidden'));
     document.getElementById('alarmFireBtn').addEventListener('click', async () => {
-      await update(ref(db, 'siteStatus'), { alarm: true, alarmReason: document.getElementById('alarmReasonInput').value.trim() || '緊急対応', alarmBy: currentUser.email });
-      document.getElementById('alarmModal').classList.add('hidden');
+      try {
+        await update(ref(db, 'siteStatus'), { alarm: true, alarmReason: document.getElementById('alarmReasonInput').value.trim() || '緊急対応', alarmBy: currentUser.email });
+        showBanner('🚨 手動警報を発令しました', false);
+        document.getElementById('alarmModal').classList.add('hidden');
+      } catch (err) {
+        showBanner('警報発令失敗: ' + (err.message || err.code), true);
+      }
     });
-    window.toggleLockdown = async function() { if (canLockdown()) await update(ref(db, 'siteStatus'), { lockdown: !(siteStatusCache.lockdown === true) }); };
+    window.toggleLockdown = async function() {
+      if (!canLockdown()) return;
+      try {
+        const nextLock = !(siteStatusCache.lockdown === true);
+        await update(ref(db, 'siteStatus'), { lockdown: nextLock });
+        showBanner(nextLock ? '🚨 緊急ロックダウンを発動しました' : '🔓 緊急ロックダウンを解除しました', false);
+      } catch (err) {
+        showBanner('ロックダウン切替失敗: ' + (err.message || err.code), true);
+      }
+    };
 
     window.openPendingModal = function() {
       if (!canApprove()) return;

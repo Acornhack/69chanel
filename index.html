@@ -326,14 +326,17 @@
       <div id="badgeListContainer" class="mb-3"></div>
       <button id="addBadgeBtn" class="add-badge-btn w-full mb-3">＋ 新しいバッジを追加</button>
       <div id="badgeEditor" class="editor-box hidden">
-        <input type="text" id="badgeLabelInput" maxlength="12" class="w-full border p-2 rounded text-sm mb-3" placeholder="バッジ名">
+        <label class="block text-xs font-bold text-gray-700 mb-1">表示名（最大12文字）</label>
+        <input type="text" id="badgeLabelInput" maxlength="12" class="w-full border p-2 rounded text-sm mb-3" placeholder="例: モデレーター">
+        <label class="block text-xs font-bold text-gray-700 mb-1">色決め</label>
         <div class="color-swatch-row mb-3" id="badgeColorRow"></div>
         <div class="flex items-center gap-2 mb-3">
           <input type="color" id="badgeColorPicker" value="#ef4444" class="w-10 h-8 border rounded cursor-pointer">
           <input type="text" id="badgeColorText" value="#ef4444" maxlength="7" class="flex-1 border p-2 rounded text-sm font-mono">
         </div>
-        <span id="badgePreviewChip" class="custom-badge mb-3" style="background:#ef4444;">バッジ</span>
-        <div class="space-y-1 mb-3">
+        <div class="mb-3 text-xs">プレビュー: <span id="badgePreviewChip" class="custom-badge" style="background:#ef4444;">バッジ</span></div>
+        <label class="block text-xs font-bold text-gray-700 mb-1">管理者の機能選択</label>
+        <div class="grid grid-cols-2 gap-1 mb-3 bg-white p-2 border rounded">
           <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="badge-feature-checkbox" value="canDeletePost"><span>投稿削除</span></label>
           <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="badge-feature-checkbox" value="canDeleteThread"><span>スレッド削除</span></label>
           <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="badge-feature-checkbox" value="canBan"><span>BAN</span></label>
@@ -346,7 +349,7 @@
         </div>
         <div class="flex justify-end gap-2">
           <button id="badgeEditorCancelBtn" class="reply-cancel-btn">キャンセル</button>
-          <button id="badgeSaveBtn" class="bg-red-800 text-white text-xs py-1.5 px-4 rounded font-bold">保存</button>
+          <button id="badgeSaveBtn" class="bg-red-800 hover:bg-red-900 text-white text-xs py-1.5 px-4 rounded font-bold">保存</button>
         </div>
       </div>
       <div class="flex justify-end mt-4"><button id="badgeCloseBtn" class="reply-cancel-btn">閉じる</button></div>
@@ -618,7 +621,20 @@
     function canLockdown() { return userRole === 'admin' || userRole === 'owner'; }
     function canAlarm() { return userRole === 'admin' || userRole === 'owner'; }
 
-    // 修正: 自分のバッジ・メール表示状態のUI反映関数
+    // 修正: 自分のカスタムバッジ取得・表示トグルの露出制御
+    function hasAnyBadge(uid) {
+      if (!uid) return false;
+      if (userRole === 'admin' || userRole === 'owner' || userRole === 'vip') return true;
+      const userBadges = customBadgesCache[uid];
+      return Boolean(userBadges && typeof userBadges === 'object' && Object.keys(userBadges).length > 0);
+    }
+
+    function updateBadgeToggleVisibility() {
+      const wrap = document.getElementById('badgeToggleWrap');
+      if (!wrap || !currentUser) return;
+      wrap.classList.toggle('hidden', !hasAnyBadge(currentUser.uid));
+    }
+
     function updateEmailVisibilityUI() {
       const ue = document.getElementById('userEmail');
       if (ue && currentUser) {
@@ -640,23 +656,30 @@
 
     function updateBadgeVisibilityUI() {
       const rbc = document.getElementById('roleBadgeContainer');
-      if (rbc) {
+      if (rbc && currentUser) {
         if (!myBadgePublic) {
           rbc.innerHTML = '';
         } else {
-          rbc.innerHTML = userRole === 'admin' ? '<span class="admin-badge">管理者</span>'
+          const roleHtml = userRole === 'admin' ? '<span class="admin-badge">管理者</span>'
             : userRole === 'owner' ? '<span class="owner-badge">࿉</span>'
             : userRole === 'vip' ? '<span class="vip-badge">VIP</span>' : '';
+          const customHtml = Object.values(customBadgesCache[currentUser.uid] || {})
+            .map(b => b?.label ? `<span class="custom-badge" style="background:${escapeHtml(b.color || '#666')}">${escapeHtml(b.label)}</span>` : '')
+            .join('');
+          rbc.innerHTML = roleHtml + customHtml;
         }
       }
+      updateBadgeToggleVisibility();
       if (currentThreadKey) renderPostsFromCache();
     }
 
-    // 修正: チェックボックスのイベントリスナーを追加
     document.getElementById('badgeToggle').addEventListener('change', (e) => {
       myBadgePublic = e.target.checked;
       updateBadgeVisibilityUI();
-      showBanner(myBadgePublic ? 'バッジを他の人に見せるようにしました' : 'バッジを非表示にしました', false);
+      if (currentUser) {
+        update(ref(db, `knownUsers/${currentUser.uid}`), { badgePublic: myBadgePublic }).catch(() => {});
+      }
+      showBanner(myBadgePublic ? 'バッジを他の人に見せるようにしました' : 'バッジを非表示にしました（スレ主は表示されます）', false);
     });
     document.getElementById('emailToggle').addEventListener('change', (e) => {
       myEmailVisible = e.target.checked;
@@ -803,7 +826,6 @@
     function hideUnpublishedOverlay() { document.getElementById('unpublishedOverlay').classList.remove('show'); }
     document.getElementById('unpGoBtn').addEventListener('click', () => { if (document.getElementById('unpGoBtn').dataset.url) window.location.href = document.getElementById('unpGoBtn').dataset.url; });
 
-    // 修正: 手動警報・緊急ロックダウン・公開設定のボタン見た目とラベルを状態に同期
     function updateSiteStatusButtons() {
       const alarmBtn = document.getElementById('alarmBtn');
       if (alarmBtn) {
@@ -1039,7 +1061,7 @@
       const flags = {
         alarmBtn: canAlarm(), lockdownBtn: canLockdown(), pendingBtn: canApprove(),
         backupBtn: canBackup(), restoreBtn: canBackup(), banListBtn: canBan(),
-        userListBtn: canBan(), publishBtn: canPublish()
+        userListBtn: canBan() || canManageBadge(), publishBtn: canPublish()
       };
       Object.entries(flags).forEach(([id, ok]) => document.getElementById(id).classList.toggle('hidden', !ok));
       document.getElementById('adminControls').classList.toggle('hidden', !Object.values(flags).some(Boolean));
@@ -1096,14 +1118,28 @@
 
       updateBadgeVisibilityUI();
       updateEmailVisibilityUI();
-      if (userRole === 'admin' || userRole === 'owner' || userRole === 'vip') {
-        document.getElementById('badgeToggleWrap').classList.remove('hidden');
-        if (userRole === 'admin' || userRole === 'owner') document.getElementById('emailToggleWrap').classList.remove('hidden');
+      if (userRole === 'admin' || userRole === 'owner') {
+        document.getElementById('emailToggleWrap').classList.remove('hidden');
       }
       updateAdminControlsVisibility();
 
-      customBadgesUnsubscribe = onValue(ref(db, 'customBadges'), (s) => { customBadgesCache = s.val() || {}; if (currentThreadKey) renderPostsFromCache(); });
-      knownUsersUnsubscribe = onValue(ref(db, 'knownUsers'), (s) => { knownUsersCache = s.val() || {}; });
+      customBadgesUnsubscribe = onValue(ref(db, 'customBadges'), (s) => {
+        customBadgesCache = s.val() || {};
+        updateBadgeVisibilityUI();
+        if (currentThreadKey) renderPostsFromCache();
+        if (!document.getElementById('badgeModal').classList.contains('hidden')) renderBadgeModalList();
+        if (!document.getElementById('userModal').classList.contains('hidden')) renderUserModalList();
+      });
+      knownUsersUnsubscribe = onValue(ref(db, 'knownUsers'), (s) => {
+        knownUsersCache = s.val() || {};
+        if (currentUser && typeof knownUsersCache[currentUser.uid]?.badgePublic === 'boolean') {
+          myBadgePublic = knownUsersCache[currentUser.uid].badgePublic;
+          const bt = document.getElementById('badgeToggle');
+          if (bt) bt.checked = myBadgePublic;
+          updateBadgeVisibilityUI();
+        }
+        if (currentThreadKey) renderPostsFromCache();
+      });
       pendingUnsubscribe = onValue(ref(db, 'pendingUsers'), (s) => {
         pendingCache = s.val() || {};
         const n = Object.keys(pendingCache).length;
@@ -1192,7 +1228,6 @@
         });
 
         if (currentUser) saveAiUnreadPosts(currentUser.email, aiUnreadPostsCache);
-        // 修正: 新しいメッセージが来てもスレッドの順番が変わらないよう createdAt で固定ソート
         threads.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         allThreadsCache = threads;
         renderThreadsList();
@@ -1292,9 +1327,13 @@
       const number = postNumberMap.get(post.key) || '?';
       const date = post.createdAt ? new Date(post.createdAt).toLocaleString('ja-JP') : '送信中...';
       const isAiMarkedUnread = Boolean(post.authorRole === 'ai' && currentThreadKey && aiUnreadPostsCache[currentThreadKey]?.[post.key]);
-      const roleBadge = post.badgeVisible === false ? '' : post.authorRole === 'admin' ? '<span class="role-post-badge admin">管理者</span>' : post.authorRole === 'owner' ? '<span class="role-post-badge owner">࿉</span>' : post.authorRole === 'vip' ? '<span class="role-post-badge vip">VIP</span>' : post.authorRole === 'ai' ? '<span class="role-post-badge ai">AI</span>' : '';
+      const userBadgePublic = post.authorUid && typeof knownUsersCache[post.authorUid]?.badgePublic === 'boolean'
+        ? knownUsersCache[post.authorUid].badgePublic
+        : true;
+      const shouldHideBadge = post.authorRole !== 'ai' && (post.badgeVisible === false || userBadgePublic === false);
+      const roleBadge = shouldHideBadge ? '' : post.authorRole === 'admin' ? '<span class="role-post-badge admin">管理者</span>' : post.authorRole === 'owner' ? '<span class="role-post-badge owner">࿉</span>' : post.authorRole === 'vip' ? '<span class="role-post-badge vip">VIP</span>' : post.authorRole === 'ai' ? '<span class="role-post-badge ai">AI</span>' : '';
       const opBadge = (currentThreadOwnerUid && post.authorUid === currentThreadOwnerUid) ? '<span class="op-badge">スレ主</span>' : '';
-      const customBadges = (post.badgeVisible === false || !post.authorUid) ? '' : Object.values(customBadgesCache[post.authorUid] || {}).map(b => b?.label ? `<span class="custom-badge" style="background:${escapeHtml(b.color || '#666')}">${escapeHtml(b.label)}</span>` : '').join('');
+      const customBadges = (shouldHideBadge || !post.authorUid) ? '' : Object.values(customBadgesCache[post.authorUid] || {}).map(b => b?.label ? `<span class="custom-badge" style="background:${escapeHtml(b.color || '#666')}">${escapeHtml(b.label)}</span>` : '').join('');
       const replyLabel = (post.parentId && postNumberMap.has(post.parentId)) ? `<div class="mt-1"><span class="reply-target-label">↩ >>${postNumberMap.get(post.parentId)}</span></div>` : '';
 
       const card = document.createElement('div');
@@ -1308,6 +1347,7 @@
           <span>：</span><span class="text-gray-500 text-xs font-normal">${date}</span>
           ${canViewEmail() ? `<span class="admin-email">${escapeHtml(post.authorEmail || '')}</span>` : ''}
           <span class="ml-auto flex gap-1">
+            ${(canManageBadge() && post.authorUid && post.authorRole !== 'ai') ? `<button class="badge-manage-btn" data-uid="${escapeHtml(post.authorUid)}" data-email="${escapeHtml(post.authorEmail || '')}">バッジ</button>` : ''}
             <button class="reply-btn" data-reply-key="${post.key}">返信</button>
             ${(canDelete() || canDo('canDeletePost')) ? `<button class="delete-btn" data-post-key="${post.key}">削除</button>` : ''}
           </span>
@@ -1316,10 +1356,30 @@
         ${post.file ? buildFileHtml(post.file) : ''}
         ${replyLabel}
       `;
+      card.querySelector('.badge-manage-btn')?.addEventListener('click', () => {
+        openBadgeModal(post.authorUid, post.authorEmail || '');
+      });
       card.querySelector('.reply-btn')?.addEventListener('click', () => { activeReplyParentId = activeReplyParentId === post.key ? null : post.key; renderPostsFromCache(); });
       card.querySelector('.delete-btn')?.addEventListener('click', async () => {
-        try { await remove(ref(db, `threads/${currentThreadKey}/posts/${post.key}`)); showBanner('レスを削除しました', false); }
-        catch (e) { showBanner('削除失敗: ' + (e.message || e.code), true); }
+        try {
+          const toDelete = new Set([post.key]);
+          let added = true;
+          while (added) {
+            added = false;
+            allPostsCache.forEach(p => {
+              if (p.parentId && toDelete.has(p.parentId) && !toDelete.has(p.key)) {
+                toDelete.add(p.key);
+                added = true;
+              }
+            });
+          }
+          const updates = {};
+          toDelete.forEach(k => { updates[`threads/${currentThreadKey}/posts/${k}`] = null; });
+          await update(ref(db), updates);
+          showBanner(toDelete.size > 1 ? `レスと返信（計${toDelete.size}件）を削除しました` : 'レスを削除しました', false);
+        } catch (e) {
+          showBanner('削除失敗: ' + (e.message || e.code), true);
+        }
       });
       wrap.appendChild(card);
 
@@ -1508,7 +1568,7 @@
       } finally { restoreBtn.disabled = false; }
     });
 
-    // 管理モーダル群（修正: エラーハンドリング・フィードバック・UI同期を追加）
+    // 管理モーダル群
     window.openPublishModal = function() {
       if (!canPublish()) return;
       document.getElementById('publishUrlInput').value = siteStatusCache.messageUrl || '';
@@ -1610,38 +1670,156 @@
       for (const [k, b] of Object.entries(bansCache || {})) { if (b?.bannedBy === 'SYSTEM_DEVICE_LINK') await remove(ref(db, `bans/${k}`)); }
     });
 
-    window.openUserModal = function() {
-      if (!canBan()) return;
-      const c = document.getElementById('userListContainer'); c.innerHTML = '';
-      const entries = Object.entries(knownUsersCache || {});
+    // 修正: ユーザー一覧からバッジ管理を開けるようにし、付与済みバッジ一覧・削除・権限再同期に対応
+    function renderUserModalList() {
+      const c = document.getElementById('userListContainer');
+      if (!c) return;
+      c.innerHTML = '';
+      const q = (document.getElementById('userSearchInput').value || '').trim().toLowerCase();
+      const onlyNotBanned = document.getElementById('userShowOnlyNotBanned').checked;
+      const onlyNick = document.getElementById('userShowOnlyNicknamed').checked;
+      let entries = Object.entries(knownUsersCache || {});
+      if (q) entries = entries.filter(([uid, u]) => ((u?.email || '') + ' ' + uid + ' ' + (nicknamesCache[uid]?.name || '')).toLowerCase().includes(q));
+      if (onlyNotBanned) entries = entries.filter(([uid, u]) => !bansCache[uid] && !(u?.email && bansCache[emailToKey(u.email)]));
+      if (onlyNick) entries = entries.filter(([uid]) => Boolean(nicknamesCache[uid]?.name));
       document.getElementById('userCountLabel').textContent = entries.length;
       entries.forEach(([uid, u]) => {
-        const row = document.createElement('div'); row.className = 'user-row';
-        row.innerHTML = `<div class="info"><div class="email-line">${escapeHtml(u?.email || '')}</div><div class="meta-line">UID: ${escapeHtml(uid)}</div></div>`;
+        const userBadgesHtml = Object.values(customBadgesCache[uid] || {})
+          .map(b => b?.label ? `<span class="custom-badge" style="background:${escapeHtml(b.color || '#666')}">${escapeHtml(b.label)}</span>` : '')
+          .join('');
+        const row = document.createElement('div');
+        row.className = 'user-row';
+        row.innerHTML = `
+          <div class="info">
+            <div class="email-line">${escapeHtml(u?.email || '')} ${userBadgesHtml}</div>
+            <div class="meta-line">UID: ${escapeHtml(uid)}</div>
+          </div>
+          ${canManageBadge() ? `<button class="badge-manage-btn" data-uid="${escapeHtml(uid)}" data-email="${escapeHtml(u?.email || '')}">バッジ管理</button>` : ''}
+        `;
+        row.querySelector('.badge-manage-btn')?.addEventListener('click', () => {
+          openBadgeModal(uid, u?.email || '');
+        });
         c.appendChild(row);
       });
+    }
+    window.openUserModal = function() {
+      if (!(canBan() || canManageBadge())) return;
+      renderUserModalList();
       document.getElementById('userModal').classList.remove('hidden');
     };
+    document.getElementById('userSearchInput').addEventListener('input', renderUserModalList);
+    document.getElementById('userShowOnlyNotBanned').addEventListener('change', renderUserModalList);
+    document.getElementById('userShowOnlyNicknamed').addEventListener('change', renderUserModalList);
     document.getElementById('userCloseBtn').addEventListener('click', () => document.getElementById('userModal').classList.add('hidden'));
 
     const COLOR_PRESETS = ['#7c2d12', '#dc2626', '#ea580c', '#d97706', '#16a34a', '#0284c7', '#1e40af', '#7c3aed', '#111827'];
     function buildColorRow() {
       const row = document.getElementById('badgeColorRow'); row.innerHTML = '';
-      COLOR_PRESETS.forEach(c => { const sw = document.createElement('div'); sw.className = 'color-swatch'; sw.style.background = c; sw.addEventListener('click', () => { document.getElementById('badgeColorPicker').value = c; document.getElementById('badgeColorText').value = c; document.getElementById('badgePreviewChip').style.background = c; }); row.appendChild(sw); });
+      COLOR_PRESETS.forEach(c => {
+        const sw = document.createElement('div');
+        sw.className = 'color-swatch';
+        sw.style.background = c;
+        sw.addEventListener('click', () => {
+          document.getElementById('badgeColorPicker').value = c;
+          document.getElementById('badgeColorText').value = c;
+          document.getElementById('badgePreviewChip').style.background = c;
+        });
+        row.appendChild(sw);
+      });
     }
+    document.getElementById('badgeColorPicker').addEventListener('input', (e) => {
+      document.getElementById('badgeColorText').value = e.target.value;
+      document.getElementById('badgePreviewChip').style.background = e.target.value;
+    });
+    document.getElementById('badgeColorText').addEventListener('input', (e) => {
+      const v = e.target.value.trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(v)) {
+        document.getElementById('badgeColorPicker').value = v;
+        document.getElementById('badgePreviewChip').style.background = v;
+      }
+    });
+    document.getElementById('badgeLabelInput').addEventListener('input', (e) => {
+      document.getElementById('badgePreviewChip').textContent = e.target.value.trim() || 'バッジ';
+    });
+
+    async function syncUserBadgeFeatures(uid) {
+      const merged = {};
+      Object.values(customBadgesCache[uid] || {}).forEach(b => {
+        if (b?.features && typeof b.features === 'object') {
+          Object.entries(b.features).forEach(([k, v]) => { if (v) merged[k] = true; });
+        }
+      });
+      await set(ref(db, `badgeFeatures/${uid}`), Object.keys(merged).length ? merged : null);
+    }
+
+    function renderBadgeModalList() {
+      const c = document.getElementById('badgeListContainer');
+      if (!c || !badgeEditingTarget) return;
+      c.innerHTML = '';
+      const entries = Object.entries(customBadgesCache[badgeEditingTarget.uid] || {});
+      if (!entries.length) {
+        c.innerHTML = '<p class="text-xs text-gray-500">まだバッジがありません。</p>';
+        return;
+      }
+      entries.forEach(([bid, b]) => {
+        const feats = b?.features ? Object.keys(b.features).filter(k => b.features[k]).join(', ') : 'なし';
+        const item = document.createElement('div');
+        item.className = 'badge-list-item';
+        item.innerHTML = `
+          <div class="badge-chip-wrap">
+            <span class="custom-badge" style="background:${escapeHtml(b?.color || '#666')}">${escapeHtml(b?.label || '')}</span>
+            <div class="text-[10px] text-gray-500 mt-1">機能: ${escapeHtml(feats)}</div>
+          </div>
+          <button class="btn-mini btn-del">削除</button>
+        `;
+        item.querySelector('.btn-del').addEventListener('click', async () => {
+          try {
+            await remove(ref(db, `customBadges/${badgeEditingTarget.uid}/${bid}`));
+            await syncUserBadgeFeatures(badgeEditingTarget.uid);
+            showBanner('バッジを削除しました', false);
+          } catch (err) {
+            showBanner('バッジ削除失敗: ' + (err.message || err.code), true);
+          }
+        });
+        c.appendChild(item);
+      });
+    }
+
+    window.openBadgeModal = function(uid, email) {
+      if (!canManageBadge() || !uid) return;
+      badgeEditingTarget = { uid, email: email || '' };
+      document.getElementById('badgeTargetEmail').textContent = email || uid;
+      document.getElementById('badgeEditor').classList.add('hidden');
+      renderBadgeModalList();
+      document.getElementById('badgeModal').classList.remove('hidden');
+    };
+
     document.getElementById('badgeCloseBtn').addEventListener('click', () => document.getElementById('badgeModal').classList.add('hidden'));
-    document.getElementById('addBadgeBtn').addEventListener('click', () => document.getElementById('badgeEditor').classList.remove('hidden'));
+    document.getElementById('addBadgeBtn').addEventListener('click', () => {
+      document.getElementById('badgeLabelInput').value = '';
+      document.getElementById('badgePreviewChip').textContent = 'バッジ';
+      document.getElementById('badgeColorPicker').value = '#ef4444';
+      document.getElementById('badgeColorText').value = '#ef4444';
+      document.getElementById('badgePreviewChip').style.background = '#ef4444';
+      document.querySelectorAll('.badge-feature-checkbox').forEach(cb => { cb.checked = false; });
+      document.getElementById('badgeEditor').classList.remove('hidden');
+    });
     document.getElementById('badgeEditorCancelBtn').addEventListener('click', () => document.getElementById('badgeEditor').classList.add('hidden'));
     document.getElementById('badgeSaveBtn').addEventListener('click', async () => {
       if (!badgeEditingTarget) return;
       const label = document.getElementById('badgeLabelInput').value.trim();
-      const color = document.getElementById('badgeColorText').value.trim();
-      if (!label) return;
+      const color = document.getElementById('badgeColorText').value.trim() || '#ef4444';
+      if (!label) { showBanner('表示名を入力してください', true); return; }
       const features = {};
       document.querySelectorAll('.badge-feature-checkbox:checked').forEach(cb => { features[cb.value] = true; });
-      await set(push(ref(db, `customBadges/${badgeEditingTarget.uid}`)), { label, color, features, grantedAt: Date.now() });
-      if (Object.keys(features).length) await set(ref(db, `badgeFeatures/${badgeEditingTarget.uid}`), features);
-      document.getElementById('badgeEditor').classList.add('hidden');
+      try {
+        await set(push(ref(db, `customBadges/${badgeEditingTarget.uid}`)), { label, color, features, grantedAt: Date.now() });
+        await syncUserBadgeFeatures(badgeEditingTarget.uid);
+        document.getElementById('badgeEditor').classList.add('hidden');
+        showBanner('バッジを付与しました', false);
+      } catch (err) {
+        showBanner('バッジ保存失敗: ' + (err.message || err.code), true);
+      }
     });
     buildColorRow();
   </script>

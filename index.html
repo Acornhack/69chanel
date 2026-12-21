@@ -1424,10 +1424,15 @@
           const now = Date.now();
           const newPostRef = push(ref(db, `threads/${currentThreadKey}/posts`));
           const targetThreadKey = currentThreadKey;
+          const triggerAi = Boolean(content && content.replace(/\s+/g, '').match(/[@＠]どんぐり/));
           await set(newPostRef, { author: '名無しさん', content: content || '', createdAt: now, authorEmail: currentUser.email, authorUid: currentUser.uid, authorRole: userRole || null, badgeVisible: myBadgePublic, parentId, file: fileData });
           await update(ref(db, `threads/${targetThreadKey}`), { lastActivityAt: now }).catch(() => {});
           activeReplyParentId = null; box.remove();
-          if (content && /[@＠]どんぐり/.test(content)) askDonguriAndReply(targetThreadKey, newPostRef.key, content, parentId);
+          if (triggerAi) {
+            await askDonguriAndReply(targetThreadKey, newPostRef.key, content, parentId);
+          } else {
+            showBanner('返信を保存しました', false);
+          }
         } catch (err) {
           showBanner('返信失敗: ' + (err.message || err.code), true);
         } finally { sendBtn.disabled = false; }
@@ -1449,6 +1454,7 @@
         const now = Date.now();
         const newThreadRef = push(ref(db, 'threads'));
         const threadKey = newThreadRef.key;
+        const triggerAi = Boolean(content && content.replace(/\s+/g, '').match(/[@＠]どんぐり/));
         await set(newThreadRef, { title, createdAt: now, lastActivityAt: now, authorEmail: currentUser.email, authorUid: currentUser.uid, authorRole: userRole || null });
         let firstPostKey = null;
         if (content || fileData) {
@@ -1458,8 +1464,11 @@
         }
         document.getElementById('createThreadForm').reset();
         document.getElementById('threadPreviewBox').classList.remove('show');
-        showBanner('スレッドを作成しました', false);
-        if (firstPostKey && content && /[@＠]どんぐり/.test(content)) askDonguriAndReply(threadKey, firstPostKey, content, null);
+        if (firstPostKey && triggerAi) {
+          await askDonguriAndReply(threadKey, firstPostKey, content, null);
+        } else {
+          showBanner('スレッドを作成しました', false);
+        }
       } catch (err) {
         showBanner('スレッド作成失敗: ' + (err.message || err.code), true);
       } finally { btn.disabled = false; }
@@ -1478,12 +1487,16 @@
         const now = Date.now();
         const targetThreadKey = currentThreadKey;
         const newPostRef = push(ref(db, `threads/${targetThreadKey}/posts`));
+        const triggerAi = Boolean(content && content.replace(/\s+/g, '').match(/[@＠]どんぐり/));
         await set(newPostRef, { author: '名無しさん', content: content || '', createdAt: now, authorEmail: currentUser.email, authorUid: currentUser.uid, authorRole: userRole || null, badgeVisible: myBadgePublic, parentId: null, file: fileData });
         await update(ref(db, `threads/${targetThreadKey}`), { lastActivityAt: now }).catch(() => {});
         document.getElementById('postForm').reset();
         document.getElementById('postPreviewBox').classList.remove('show');
-        showBanner('書き込みを保存しました', false);
-        if (content && /[@＠]どんぐり/.test(content)) askDonguriAndReply(targetThreadKey, newPostRef.key, content, null);
+        if (triggerAi) {
+          await askDonguriAndReply(targetThreadKey, newPostRef.key, content, null);
+        } else {
+          showBanner('書き込みを保存しました', false);
+        }
       } catch (err) {
         showBanner('書き込み失敗: ' + (err.message || err.code), true);
       } finally { btn.disabled = false; }
